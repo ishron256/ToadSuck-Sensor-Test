@@ -60,14 +60,18 @@ static void step(void)
 
     case ST_OUTSIDE_SETTLE:
         if (elapsed() >= OUTSIDE_SETTLE_MS) {
-            s_out = sensor_read();   /* TODO: retry/timeout rules once defined */
+            s_out = sensor_read();   /* a failed read is handled in DECIDE: IDLE, retry after 6 h */
             enter(ST_DECIDE);
         }
         break;
 
     case ST_DECIDE: {
         /* s_in was captured at the end of the last fan run (or startup test); s_out after the settle */
-        if (!s_in.valid || !s_out.valid) { enter(ST_IDLE); break; }
+        if (!s_in.valid || !s_out.valid) {
+            ESP_LOGW(TAG, "read failed (inside valid=%d, outside valid=%d), retry in 6 h", s_in.valid, s_out.valid);
+            enter(ST_IDLE);
+            break;
+        }
         if (c_to_f(s_out.temp_c) < COLD_LOCKOUT_F) { enter(ST_COLD_SLEEP); break; }
         float delta = s_in.ah_gm3 - s_out.ah_gm3;   /* inside - outside */
 #ifdef SYSTEM_TEST
@@ -105,7 +109,7 @@ static void step(void)
 
     case ST_IDLE:
         fans_all_off();
-        if (elapsed() >= COLD_SLEEP_MS) enter(ST_OUTSIDE_SETTLE);   /* TODO confirm idle recheck period */
+        if (elapsed() >= COLD_SLEEP_MS) enter(s_in.valid ? ST_OUTSIDE_SETTLE : ST_STARTUP_TEST);   /* failed inside read is retaken by the start-up test */
         break;
     }
 }

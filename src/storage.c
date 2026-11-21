@@ -34,9 +34,9 @@ void storage_log(const char *state, const reading_t *in, const reading_t *out)
     if (!s_ok) return;
     FILE *f = fopen(SD_MOUNT_POINT "/log.csv", "a");
     if (!f) { s_ok = false; return; }   /* stop trying after a write failure */
-    fprintf(f, "%lu,%s,%.2f,%.1f,%.2f,%.2f,%.1f,%.2f\n",
+    fprintf(f, "%lu,%s,%.2f,%.1f,%.2f,%d,%.2f,%.1f,%.2f,%d\n",
             (unsigned long)esp_log_timestamp(), state,
-            in->temp_c, in->rh_pct, in->ah_gm3,
-            out->temp_c, out->rh_pct, out->ah_gm3);
+            in->temp_c, in->rh_pct, in->ah_gm3, in->valid,
+            out->temp_c, out->rh_pct, out->ah_gm3, out->valid);
     fclose(f);
 }

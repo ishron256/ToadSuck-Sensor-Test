@@ -82,15 +82,15 @@ Paste it (or tell the new chat to read it) at the start of the next one.
 
 ## Open items
 - [x] Partition: single large app partition (1.5 MB) via platformio.ini `board_build.partitions = partitions_singleapp_large.csv`; build uses 58.5%. No OTA, no custom CSV needed.
-- [ ] BME280 I2C pins (GPIO8/9 are placeholders in config.h).
+- [x] BME280 I2C pins: obsolete. The BME280 is on SPI (CS GPIO10).
 - [x] AP password: prototype, security not a concern; keep placeholder (change later).
 - [x] Delta rule CONFIRMED: fans run when outside AH is >= 0.5 g/m3 drier than inside (inside - outside >= 0.5).
 - [x] Start-up Fan 1 test = 4 s (config.h).
 - [x] Cold stir = 20 min (both fans). Idle recheck = 6 h (CONFIRMED, but see open question on 5-min retry).
 - [x] Retry rule: if outside is wetter, state RETRY waits 5 min, re-reads, decides again; no timeout, no new 12-min settle. 6 h IDLE is now only used when a reading is invalid.
-- [x] Inside/outside readings (owner confirmed): single BME280. INSIDE reading is taken at the end of a fan run (fan cavity full of inside air). OUTSIDE reading is taken after the 12-min fans-off settle. DECIDE compares the stored inside reading with the new outside reading. ASSUMPTION to confirm: the first inside reading is taken at the end of the 4 s start-up Fan 1 test (otherwise there is no inside value on a fresh reset).
+- [x] Inside/outside readings (owner confirmed): single BME280. INSIDE reading is taken at the end of a fan run (fan cavity full of inside air). OUTSIDE reading is taken after the 12-min fans-off settle. DECIDE compares the stored inside reading with the new outside reading. CONFIRMED (owner): the first inside reading is taken at the end of the 4 s start-up Fan 1 test; it doubles as a start-up check that the device works.
 - [x] BME280 driver written (src/sensor.c): own SPI driver per Bosch datasheet (Adafruit lib is Arduino-only). Shared SPI2 bus init in src/spibus.c. Builds; NOT tested on hardware (needs sensor cable J8-J6 fitted).
-- [ ] Review KiCad schematic/PCB (owner to supply).
+- [x] KiCad schematic/PCB reviewed (2026-11-21): SPI, CS (BME280 GPIO10, SD GPIO15), fan gates, J4 and LM317 values match these notes. U3 SDI only reaches MOSI through the J8-J6 cable.
 
 ## What to bring to a new chat
 - This NOTES.md and the original prompt/spec (283 lines).
@@ -122,7 +122,7 @@ Paste it (or tell the new chat to read it) at the start of the next one.
 3. 3V3 rail: LM317 U11 (12 V in, R11 330R / R12 560R) read 2.5-4.2 V on several boards. Measure under real load and U11 temperature; never exceed 3.6 V on the S3. Planned fix: buck converter.
 4. If the sensor reads T=0/RH=0, re-seat the J8 module (MISO low).
 
-**Code TODOs:** custom partition table; cold-lockout items; AP password now ToadSuck123 (done). `SYSTEM_TEST` build flag and the `config.h` timing overrides are test-only.
+**Code status (2026-11-21):** partition table done (`partitions_singleapp_large.csv`); cold-lockout 35 F and 6 h idle recheck confirmed; AP password ToadSuck123 (done). `SYSTEM_TEST` and the timing overrides (envs system-test, full-test, bme280-bitbang) are test-only: NEVER flash a test env as production firmware.
 
 **Git:** branch `ishron256-flash-firmware-bme280-check`, all work committed.
 
@@ -142,4 +142,9 @@ Paste it (or tell the new chat to read it) at the start of the next one.
 - Production firmware (env esp32-s3-wroom-n4, with LEDs D5/D9 and zero-frame rejection) flashed to COM6; board left running for several days on bench power with J8 BME280 module, fans on J17/J15, SD card inserted.
 - Production logic only: fans run only when inside AH - outside AH >= 0.5 g/m3 (12 min settle, 106 min run); otherwise RETRY every 5 min. Expect few/no fan runs on a bench. Logs go to /sdcard/log.csv every 60 s; web page at http://192.168.4.1.
 - To review: pull log.csv from the SD card, check for resets/state stuck restarts, and AP/web availability.
-- Still open: on-board BME280 U3, cold-lockout TODOs, custom partition table.
+- Still open: nothing blocking. On-board BME280 U3 is not needed (external module used); 3V3 buck converter is a future change.
+
+## Decisions (2026-11-21)
+- Failed or zero sensor reads (cold or intermittent) are normal: logged to /sdcard/log.csv (inside/outside valid flags, columns 6 and 10), shown as READ FAILED on the AP page, and retried after 6 h (IDLE). If the inside read failed, the retry goes through STARTUP_TEST to retake it.
+- SD card is FAT-formatted and was verified on another machine; the firmware mounts it normally and never formats it (non-fatal if absent).
+- LM317 3V3 rail: deferred; buck converter is a future change.

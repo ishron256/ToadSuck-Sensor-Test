@@ -28,12 +28,12 @@ static esp_err_t root_get(httpd_req_t *req)
     int n = snprintf(buf, sizeof buf,
         "<html><body><h1>TSI SmartVent V3</h1>"
         "<p>State: %s | Fans: %s</p>"
-        "<p>Inside: %.1fC %.0f%% %.2f g/m3</p>"
-        "<p>Outside: %.1fC %.0f%% %.2f g/m3</p>"
+        "<p>Inside: %.1fC %.0f%% %.2f g/m3%s</p>"
+        "<p>Outside: %.1fC %.0f%% %.2f g/m3%s</p>"
         "</body></html>",
         s_snap.state, s_snap.fans ? "ON" : "OFF",
-        s_snap.in.temp_c, s_snap.in.rh_pct, s_snap.in.ah_gm3,
-        s_snap.out.temp_c, s_snap.out.rh_pct, s_snap.out.ah_gm3);
+        s_snap.in.temp_c, s_snap.in.rh_pct, s_snap.in.ah_gm3, s_snap.in.valid ? "" : " - READ FAILED",
+        s_snap.out.temp_c, s_snap.out.rh_pct, s_snap.out.ah_gm3, s_snap.out.valid ? "" : " - READ FAILED");
     xSemaphoreGive(s_lock);
     httpd_resp_set_type(req, "text/html");
     return httpd_resp_send(req, buf, n);

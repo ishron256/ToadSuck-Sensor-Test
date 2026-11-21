@@ -29,7 +29,7 @@
 #ifndef OUTSIDE_SETTLE_MS
 #define OUTSIDE_SETTLE_MS       (12u * 60u * 1000u)
 #endif
-#define COLD_LOCKOUT_F          35.0f                     /* TODO confirm */
+#define COLD_LOCKOUT_F          35.0f                     
 #define COLD_SLEEP_MS           (6u * 3600u * 1000u)
 #define COLD_STIR_MS            (20u * 60u * 1000u)       /* confirmed */
 #ifndef FAN_RUN_MS
