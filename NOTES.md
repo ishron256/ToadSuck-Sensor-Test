@@ -156,3 +156,13 @@ Paste it (or tell the new chat to read it) at the start of the next one.
   - Status: state + time left, Fan 1, Fan 2, uptime, reset reason + boot count (NVS), inside/outside/live readings with AH delta, failed-read count and time, SD mounted/last write/log size, free heap.
   - Live sensor read every 10 s; chart sample every 10 min (in RAM, valid reads only, 10 days). Page refreshes every 10 s. Not yet verified on hardware.
 - SD log writes no longer disable themselves after one failure; downloads pause logging briefly.
+
+### End of day 2026-11-21 - resume point (branch full-system-test)
+**State:** all code committed and pushed. Production build compiles (Flash 59%). Web page, failed-read handling and notes are done but NOT yet run on hardware. J4 jumper confirmed on pins 2-3. Hardware: external BME280 on J8, fans on J17/J15, SD (FAT) inserted, 12 V on.
+**Flash from another computer:**
+1. git clone https://github.com/ishron256/ToadSuck-Sensor-Test.git then git checkout full-system-test (or git pull).
+2. Install PlatformIO (VS Code extension or pip install platformio). First build of an env takes 4-7 min. If the build complains about intelhex: pio python -m pip install intelhex.
+3. Connect USB, find the COM port (USB Serial/JTAG, VID 303A PID 1001; it re-enumerates on every reset), then run pio run -e esp32-s3-wroom-n4 -t upload --upload-port COMx. PRODUCTION env only; never flash system-test, full-test or bme280-bitbang.
+4. Press S2 (reset) to boot the app (toggling RTS enters download mode).
+5. Join Wi-Fi ToadSuck / ToadSuck123, open http://192.168.4.1, confirm readings, fans, SD mounted and the state changes, then disconnect the PC.
+**Next:** run the full production test; afterwards review /log.csv and the page for resets, failed reads and stuck states. Future: 12 V to 3.3 V buck converter (replaces LM317).
