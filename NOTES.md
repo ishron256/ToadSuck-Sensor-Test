@@ -148,3 +148,4 @@ Paste it (or tell the new chat to read it) at the start of the next one.
 - Failed or zero sensor reads (cold or intermittent) are normal: logged to /sdcard/log.csv (inside/outside valid flags, columns 6 and 10), shown as READ FAILED on the AP page, and retried after 6 h (IDLE). If the inside read failed, the retry goes through STARTUP_TEST to retake it.
 - SD card is FAT-formatted and was verified on another machine; the firmware mounts it normally and never formats it (non-fatal if absent).
 - LM317 3V3 rail: deferred; buck converter is a future change.
+- J4 jumper CONFIRMED by owner (2026-11-21): pins 2-3 shorted = GPIO46 LOW (correct for USB flashing). The earlier '1&2 for low' remark was wrong; the netlist is right.
