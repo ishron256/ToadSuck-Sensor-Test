@@ -7,6 +7,7 @@ typedef struct {
     float rh_pct;
     float ah_gm3;
     bool valid;
+    bool taken;   /* a read was attempted (valid may still be false) */
 } reading_t;
 
 esp_err_t sensor_init(void);

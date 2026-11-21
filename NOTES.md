@@ -149,3 +149,10 @@ Paste it (or tell the new chat to read it) at the start of the next one.
 - SD card is FAT-formatted and was verified on another machine; the firmware mounts it normally and never formats it (non-fatal if absent).
 - LM317 3V3 rail: deferred; buck converter is a future change.
 - J4 jumper CONFIRMED by owner (2026-11-21): pins 2-3 shorted = GPIO46 LOW (correct for USB flashing). The earlier '1&2 for low' remark was wrong; the netlist is right.
+
+## Full production test (planned 2026-11-21)
+- Flash production env (esp32-s3-wroom-n4) only, then disconnect the PC; the AP page (http://192.168.4.1, SSID ToadSuck) is the only monitor.
+- Web page built out: /  (status, readings, health, 10-day chart, last 20 state changes), /data (JSON), /history (chart data), /log.csv (download).
+  - Status: state + time left, Fan 1, Fan 2, uptime, reset reason + boot count (NVS), inside/outside/live readings with AH delta, failed-read count and time, SD mounted/last write/log size, free heap.
+  - Live sensor read every 10 s; chart sample every 10 min (in RAM, valid reads only, 10 days). Page refreshes every 10 s. Not yet verified on hardware.
+- SD log writes no longer disable themselves after one failure; downloads pause logging briefly.

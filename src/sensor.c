@@ -80,7 +80,7 @@ esp_err_t sensor_init(void)
 
 reading_t sensor_read(void)
 {
-    reading_t r = { .valid = false };
+    reading_t r = { .valid = false, .taken = true };
     if (!s_ready) return r;
 
     reg_write(0xF2, 0x01);   /* humidity x1 (must precede ctrl_meas) */

@@ -37,5 +37,7 @@
 #endif
 #define RETRY_MS                (5u * 60u * 1000u)        /* confirmed: outside wetter -> retry every 5 min, no timeout */
 #define AH_DELTA_ON_GM3         (-0.5f)  /* confirmed: fans run when outside is >= 0.5 g/m3 drier than inside (inside - outside >= 0.5) */
+#define LIVE_READ_MS            10000u    /* live sensor read for the web page */
+#define HISTORY_PERIOD_MS       (10u * 60u * 1000u)   /* chart sample period */
 #define WDT_FEED_PERIOD_MS      1000u
 #define STATE_PROGRESS_MAX_MS   (COLD_SLEEP_MS + 10u * 60u * 1000u)

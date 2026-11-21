@@ -33,15 +33,73 @@ static const char *const NAMES[] = {
 
 static state_t s_state = ST_STARTUP_TEST;
 static int64_t s_state_since_ms;
-static reading_t s_in, s_out;
+static reading_t s_in, s_out, s_live;
+static int64_t s_live_ms;
+static uint32_t s_fail_count, s_last_fail_s;
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
+
+/* every sensor read goes through here so failures are counted and shown on the web page */
+static reading_t read_checked(void)
+{
+    reading_t r = sensor_read();
+    if (!r.valid) {
+        s_fail_count++;
+        s_last_fail_s = (uint32_t)(now_ms() / 1000);
+        ESP_LOGW(TAG, "sensor read failed (#%lu)", (unsigned long)s_fail_count);
+    }
+    return r;
+}
+
+static int32_t state_total_ms(state_t s)
+{
+    switch (s) {
+    case ST_STARTUP_TEST:   return STARTUP_FAN1_TEST_MS;
+    case ST_OUTSIDE_SETTLE: return OUTSIDE_SETTLE_MS;
+    case ST_FAN_RUN:        return FAN_RUN_MS;
+    case ST_COLD_SLEEP:     return COLD_SLEEP_MS;
+    case ST_COLD_STIR:      return COLD_STIR_MS;
+    case ST_RETRY:          return RETRY_MS;
+    case ST_IDLE:           return COLD_SLEEP_MS;
+    default:                return -1;
+    }
+}
+
+static const char *reset_reason_str(void)
+{
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:   return "power-on";
+    case ESP_RST_SW:        return "software";
+    case ESP_RST_PANIC:     return "panic";
+    case ESP_RST_INT_WDT:   return "int watchdog";
+    case ESP_RST_TASK_WDT:  return "task watchdog";
+    case ESP_RST_WDT:       return "watchdog";
+    case ESP_RST_BROWNOUT:  return "brownout";
+    case ESP_RST_USB:       return "usb";
+    default:                return "other";
+    }
+}
+
+static uint32_t bump_reset_count(void)
+{
+    nvs_handle_t h;
+    uint32_t n = 0;
+    if (nvs_open("sv", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_get_u32(h, "rst", &n);
+        n++;
+        nvs_set_u32(h, "rst", n);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    return n;
+}
 
 static void enter(state_t s)
 {
     ESP_LOGI(TAG, "-> %s", NAMES[s]);
     s_state = s;
     s_state_since_ms = now_ms();
+    web_event(NAMES[s]);
 }
 
 static uint32_t elapsed(void) { return (uint32_t)(now_ms() - s_state_since_ms); }
@@ -52,7 +110,7 @@ static void step(void)
     case ST_STARTUP_TEST:
         fan1_set(true);
         if (elapsed() >= STARTUP_FAN1_TEST_MS) {
-            s_in = sensor_read();   /* fan cavity holds inside air; assumption: startup test also takes the first inside reading */
+            s_in = read_checked();   /* fan cavity holds inside air; assumption: startup test also takes the first inside reading */
             fans_all_off();
             enter(ST_OUTSIDE_SETTLE);
         }
@@ -60,7 +118,7 @@ static void step(void)
 
     case ST_OUTSIDE_SETTLE:
         if (elapsed() >= OUTSIDE_SETTLE_MS) {
-            s_out = sensor_read();   /* a failed read is handled in DECIDE: IDLE, retry after 6 h */
+            s_out = read_checked();   /* a failed read is handled in DECIDE: IDLE, retry after 6 h */
             enter(ST_DECIDE);
         }
         break;
@@ -85,13 +143,13 @@ static void step(void)
 
     case ST_RETRY:   /* outside wetter: re-read every 5 min, no new settle, no timeout */
         fans_all_off();
-        if (elapsed() >= RETRY_MS) { s_out = sensor_read(); enter(ST_DECIDE); }
+        if (elapsed() >= RETRY_MS) { s_out = read_checked(); enter(ST_DECIDE); }
         break;
 
     case ST_FAN_RUN:
         fans_all_on();
         if (elapsed() >= FAN_RUN_MS) {
-            s_in = sensor_read();   /* fan cavity is full of inside air at the end of the run */
+            s_in = read_checked();   /* fan cavity is full of inside air at the end of the run */
             fans_all_off();
             enter(ST_OUTSIDE_SETTLE);
         }
@@ -140,9 +198,10 @@ void app_main(void)
     if (sensor_init() != ESP_OK) ESP_LOGE(TAG, "BME280 init failed");
     storage_init();   /* failure is non-fatal */
     web_start();
+    web_set_boot_info(reset_reason_str(), bump_reset_count());
 
     enter(ST_STARTUP_TEST);
-    int64_t last_log = 0;
+    int64_t last_log = 0, last_hist = 0;
 
     for (;;) {
         step();
@@ -154,7 +213,25 @@ void app_main(void)
             esp_restart();
         }
 
-        web_update(NAMES[s_state], &s_in, &s_out, fan2_is_on());
+        if (s_live_ms == 0 || now_ms() - s_live_ms >= LIVE_READ_MS) {
+            s_live = read_checked();
+            s_live_ms = now_ms();
+            if (now_ms() - last_hist >= HISTORY_PERIOD_MS || last_hist == 0) {
+                last_hist = now_ms();
+                web_history_add(&s_live);
+            }
+        }
+        int32_t total = state_total_ms(s_state);
+        web_status_t ws = {
+            .state = NAMES[s_state],
+            .remaining_s = total < 0 ? -1 : (int32_t)(((int64_t)total - elapsed() + 999) / 1000),
+            .fan1 = fan1_is_on(), .fan2 = fan2_is_on(),
+            .in = s_in, .out = s_out, .live = s_live,
+            .live_age_s = (uint32_t)((now_ms() - s_live_ms) / 1000),
+            .fail_count = s_fail_count, .last_fail_s = s_last_fail_s,
+        };
+        if (ws.remaining_s < 0 && total >= 0) ws.remaining_s = 0;
+        web_update(&ws);
         static int hb;
         gpio_set_level(PIN_LED_D5, (hb++) & 1);
         gpio_set_level(PIN_LED_D9, fan2_is_on());
