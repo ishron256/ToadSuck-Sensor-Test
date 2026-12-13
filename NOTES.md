@@ -3,6 +3,11 @@
 Handoff file between chat sessions. Update it at the end of every session.
 Paste it (or tell the new chat to read it) at the start of the next one.
 
+## Resume on another computer (2026-12-13)
+- Repo: https://github.com/ishron256/ToadSuck-Sensor-Test, branch `ishron256-validate-sequence-of-operation` (based on `ishron256-flash-firmware-bme280-check`). `git clone` then `git checkout ishron256-validate-sequence-of-operation`.
+- Tell the new chat: "Read NOTES.md; session name is Prototype Production." The 'Prototype Production' section below is the source of truth for the sequence.
+- Install PlatformIO (VS Code extension or `pip install platformio`). First build takes 4-7 min (~2.5 min measured). Build/flash: `pio run -e esp32-s3-wroom-n4 -t upload --upload-port COMx` (production env only), then press S2 reset. J4 jumper on 2-3.
+- Next step: flash, then bench-test with USB unplugged (LED patterns, web page at http://192.168.4.1 ToadSuck/ToadSuck123, log.csv header, state changes). Then work through the 'Later features / review list'.
 ## Prototype Production (2026-12-13) - CURRENT OPERATION
 Hardware is accepted as ready enough for prototype production: 3V3 by buck converter, BME280 (U3) on the sensor board via J8-J6, LED polarity active high (correct), J4 on 2-3. Test-only envs (system-test, full-test) and the SYSTEM_TEST code are REMOVED; `bme280-bitbang` is a hardware diagnostic only. Flash only env `esp32-s3-wroom-n4`.
 
