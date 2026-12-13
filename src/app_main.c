@@ -17,25 +17,40 @@
 static const char *TAG = "smartvent";
 
 typedef enum {
-    ST_STARTUP_TEST,   /* every reset: Fan 1 only, verify operation */
-    ST_OUTSIDE_SETTLE, /* 12 min wait, fans off, then read "outside" air */
+    ST_START_FAN1,      /* start-up: Fan 1 only, 1 s */
+    ST_START_FAN2,      /* start-up: Fan 2 only, 1 s */
+    ST_START_PAUSE,     /* start-up: fans off, 5 s */
+    ST_INSIDE_DRAW,     /* start-up: Fan 1 only, 3 min, then Inside Reading */
+    ST_INSIDE_REFRESH,  /* Fan 1 only, 10 s, then Inside Reading */
+    ST_OUTSIDE_WAIT,    /* fans off 12 min, then Outside Reading */
     ST_DECIDE,
-    ST_FAN_RUN,        /* Fan 1 + Fan 2 (+ external) together */
-    ST_COLD_SLEEP,     /* below 35F: fans off, recheck every 6 h */
-    ST_COLD_STIR,
-    ST_RETRY,          /* outside wetter: wait 5 min, re-read, decide again */
-    ST_IDLE,
+    ST_UNFAV_WAIT,      /* unfavorable: fans off 12 min, then new Outside Reading */
+    ST_FAN_RUN,         /* both fans 106 min, then Inside Reading */
+    ST_COLD_SLEEP,      /* outside below 35 F or failed read: fans off 6 h */
+    ST_COLD_STIR,       /* both fans 20 min, then re-check */
 } state_t;
 
 static const char *const NAMES[] = {
-    "STARTUP_TEST", "OUTSIDE_SETTLE", "DECIDE", "FAN_RUN", "COLD_SLEEP", "COLD_STIR", "RETRY", "IDLE"
+    "START_FAN1", "START_FAN2", "START_PAUSE", "INSIDE_DRAW", "INSIDE_REFRESH", "OUTSIDE_WAIT",
+    "DECIDE", "UNFAV_WAIT", "FAN_RUN", "COLD_SLEEP", "COLD_STIR"
 };
 
-static state_t s_state = ST_STARTUP_TEST;
+typedef enum { LED_SOLID, LED_ALT_SLOW, LED_ALT_FAST, LED_BOTH_SLOW } led_t;
+
+static const char *const LED_TEXT[] = {
+    "SOLID (fans on)",
+    "ALTERNATE SLOW (waiting to take outside reading)",
+    "ALTERNATE FAST (taking inside reading)",
+    "BOTH SLOW (fans off)",
+};
+
+static state_t s_state = ST_START_FAN1;
 static int64_t s_state_since_ms;
 static reading_t s_in, s_out, s_live;
 static int64_t s_live_ms;
 static uint32_t s_fail_count, s_last_fail_s;
+static uint32_t s_unfav;
+static bool s_need_inside;   /* inside reading is stale (cold/failed-read period) */
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
@@ -54,15 +69,48 @@ static reading_t read_checked(void)
 static int32_t state_total_ms(state_t s)
 {
     switch (s) {
-    case ST_STARTUP_TEST:   return STARTUP_FAN1_TEST_MS;
-    case ST_OUTSIDE_SETTLE: return OUTSIDE_SETTLE_MS;
+    case ST_START_FAN1:     return START_FAN1_MS;
+    case ST_START_FAN2:     return START_FAN2_MS;
+    case ST_START_PAUSE:    return START_PAUSE_MS;
+    case ST_INSIDE_DRAW:    return INSIDE_DRAW_MS;
+    case ST_INSIDE_REFRESH: return INSIDE_REFRESH_MS;
+    case ST_OUTSIDE_WAIT:
+    case ST_UNFAV_WAIT:     return WAIT_MS;
     case ST_FAN_RUN:        return FAN_RUN_MS;
     case ST_COLD_SLEEP:     return COLD_SLEEP_MS;
     case ST_COLD_STIR:      return COLD_STIR_MS;
-    case ST_RETRY:          return RETRY_MS;
-    case ST_IDLE:           return COLD_SLEEP_MS;
     default:                return -1;
     }
+}
+
+static led_t led_pattern(state_t s)
+{
+    switch (s) {
+    case ST_INSIDE_DRAW:
+    case ST_INSIDE_REFRESH: return LED_ALT_FAST;
+    case ST_OUTSIDE_WAIT:
+    case ST_UNFAV_WAIT:     return LED_ALT_SLOW;
+    case ST_START_FAN1:
+    case ST_START_FAN2:
+    case ST_FAN_RUN:
+    case ST_COLD_STIR:      return LED_SOLID;
+    default:                return LED_BOTH_SLOW;
+    }
+}
+
+static void led_update(led_t p)
+{
+    int d5, d9;
+    if (p == LED_SOLID) {
+        d5 = d9 = 1;
+    } else {
+        uint32_t half = (p == LED_ALT_FAST) ? LED_FAST_MS : LED_SLOW_MS;
+        int ph = (int)((now_ms() / half) & 1);
+        d5 = ph;
+        d9 = (p == LED_BOTH_SLOW) ? ph : !ph;
+    }
+    gpio_set_level(PIN_LED_D5, d5);
+    gpio_set_level(PIN_LED_D9, d9);
 }
 
 static const char *reset_reason_str(void)
@@ -104,55 +152,92 @@ static void enter(state_t s)
 
 static uint32_t elapsed(void) { return (uint32_t)(now_ms() - s_state_since_ms); }
 
+/* cold weather and failed reads are handled the same way, outside the favorable/unfavorable process */
+static void enter_cold(void)
+{
+    fans_all_off();
+    s_unfav = 0;
+    s_need_inside = true;
+    enter(ST_COLD_SLEEP);
+}
+
+/* end of a fan run: the fan box is full of crawlspace air, so this is the Inside Reading */
+static void take_inside_reading(void)
+{
+    s_in = read_checked();
+    fans_all_off();
+    if (!s_in.valid) { enter_cold(); return; }
+    s_need_inside = false;
+    s_unfav = 0;
+    enter(ST_OUTSIDE_WAIT);
+}
+
+static void decide(void)
+{
+    if (!s_out.valid) {
+        ESP_LOGW(TAG, "outside read failed, treated as cold: sleep 6 h");
+        enter_cold();
+        return;
+    }
+    if (c_to_f(s_out.temp_c) < COLD_LOCKOUT_F) { enter_cold(); return; }
+    if (s_need_inside) { enter(ST_INSIDE_REFRESH); return; }
+
+    float delta = s_in.ah_gm3 - s_out.ah_gm3;   /* inside - outside */
+    ESP_LOGI(TAG, "DECIDE: inside AH=%.2f outside AH=%.2f delta=%.2f", s_in.ah_gm3, s_out.ah_gm3, delta);
+    if (delta >= AH_DELTA_ON_GM3) {
+        s_unfav = 0;
+        enter(ST_FAN_RUN);
+        return;
+    }
+    s_unfav++;
+    if (s_unfav >= UNFAV_MAX) enter(ST_INSIDE_REFRESH);   /* refreshes the Inside Reading and resets the count */
+    else enter(ST_UNFAV_WAIT);
+}
+
 static void step(void)
 {
     switch (s_state) {
-    case ST_STARTUP_TEST:
+    case ST_START_FAN1:
         fan1_set(true);
-        if (elapsed() >= STARTUP_FAN1_TEST_MS) {
-            s_in = read_checked();   /* fan cavity holds inside air; assumption: startup test also takes the first inside reading */
-            fans_all_off();
-            enter(ST_OUTSIDE_SETTLE);
-        }
+        if (elapsed() >= START_FAN1_MS) { fan1_set(false); enter(ST_START_FAN2); }
         break;
 
-    case ST_OUTSIDE_SETTLE:
-        if (elapsed() >= OUTSIDE_SETTLE_MS) {
-            s_out = read_checked();   /* a failed read is handled in DECIDE: IDLE, retry after 6 h */
-            enter(ST_DECIDE);
-        }
+    case ST_START_FAN2:
+        fan2_set(true);
+        if (elapsed() >= START_FAN2_MS) { fan2_set(false); enter(ST_START_PAUSE); }
         break;
 
-    case ST_DECIDE: {
-        /* s_in was captured at the end of the last fan run (or startup test); s_out after the settle */
-        if (!s_in.valid || !s_out.valid) {
-            ESP_LOGW(TAG, "read failed (inside valid=%d, outside valid=%d), retry in 6 h", s_in.valid, s_out.valid);
-            enter(ST_IDLE);
-            break;
-        }
-        if (c_to_f(s_out.temp_c) < COLD_LOCKOUT_F) { enter(ST_COLD_SLEEP); break; }
-        float delta = s_in.ah_gm3 - s_out.ah_gm3;   /* inside - outside */
-#ifdef SYSTEM_TEST
-        ESP_LOGI(TAG, "DECIDE: inside AH=%.2f outside AH=%.2f delta=%.2f (forced FAN_RUN for test)", s_in.ah_gm3, s_out.ah_gm3, delta);
-        enter(ST_FAN_RUN);
-        break;
-#endif
-        enter(delta >= -AH_DELTA_ON_GM3 ? ST_FAN_RUN : ST_RETRY);
-        break;
-    }
-
-    case ST_RETRY:   /* outside wetter: re-read every 5 min, no new settle, no timeout */
+    case ST_START_PAUSE:
         fans_all_off();
-        if (elapsed() >= RETRY_MS) { s_out = read_checked(); enter(ST_DECIDE); }
+        if (elapsed() >= START_PAUSE_MS) enter(ST_INSIDE_DRAW);
+        break;
+
+    case ST_INSIDE_DRAW:
+        fan1_set(true);
+        if (elapsed() >= INSIDE_DRAW_MS) take_inside_reading();
+        break;
+
+    case ST_INSIDE_REFRESH:
+        fan1_set(true);
+        if (elapsed() >= INSIDE_REFRESH_MS) take_inside_reading();
         break;
 
     case ST_FAN_RUN:
         fans_all_on();
-        if (elapsed() >= FAN_RUN_MS) {
-            s_in = read_checked();   /* fan cavity is full of inside air at the end of the run */
-            fans_all_off();
-            enter(ST_OUTSIDE_SETTLE);
+        if (elapsed() >= FAN_RUN_MS) take_inside_reading();
+        break;
+
+    case ST_OUTSIDE_WAIT:
+    case ST_UNFAV_WAIT:
+        fans_all_off();
+        if (elapsed() >= WAIT_MS) {
+            s_out = read_checked();
+            enter(ST_DECIDE);
         }
+        break;
+
+    case ST_DECIDE:
+        decide();
         break;
 
     case ST_COLD_SLEEP:
@@ -162,12 +247,7 @@ static void step(void)
 
     case ST_COLD_STIR:
         fans_all_on();
-        if (elapsed() >= COLD_STIR_MS) { fans_all_off(); enter(ST_OUTSIDE_SETTLE); }
-        break;
-
-    case ST_IDLE:
-        fans_all_off();
-        if (elapsed() >= COLD_SLEEP_MS) enter(s_in.valid ? ST_OUTSIDE_SETTLE : ST_STARTUP_TEST);   /* failed inside read is retaken by the start-up test */
+        if (elapsed() >= COLD_STIR_MS) { fans_all_off(); enter(ST_OUTSIDE_WAIT); }
         break;
     }
 }
@@ -200,7 +280,7 @@ void app_main(void)
     web_start();
     web_set_boot_info(reset_reason_str(), bump_reset_count());
 
-    enter(ST_STARTUP_TEST);
+    enter(ST_START_FAN1);
     int64_t last_log = 0, last_hist = 0;
 
     for (;;) {
@@ -222,6 +302,7 @@ void app_main(void)
             }
         }
         int32_t total = state_total_ms(s_state);
+        led_t pat = led_pattern(s_state);
         web_status_t ws = {
             .state = NAMES[s_state],
             .remaining_s = total < 0 ? -1 : (int32_t)(((int64_t)total - elapsed() + 999) / 1000),
@@ -229,25 +310,15 @@ void app_main(void)
             .in = s_in, .out = s_out, .live = s_live,
             .live_age_s = (uint32_t)((now_ms() - s_live_ms) / 1000),
             .fail_count = s_fail_count, .last_fail_s = s_last_fail_s,
+            .led = LED_TEXT[pat], .unfav = s_unfav, .unfav_max = UNFAV_MAX,
         };
         if (ws.remaining_s < 0 && total >= 0) ws.remaining_s = 0;
         web_update(&ws);
-        static int hb;
-        gpio_set_level(PIN_LED_D5, (hb++) & 1);
-        gpio_set_level(PIN_LED_D9, fan2_is_on());
-#ifdef SYSTEM_TEST
-        static int64_t last_live;
-        if (now_ms() - last_live > 5000) {
-            last_live = now_ms();
-            reading_t r = sensor_read();
-            ESP_LOGI(TAG, "live: state=%s fan2=%d T=%.2f C RH=%.1f %% AH=%.2f valid=%d",
-                     NAMES[s_state], fan2_is_on(), r.temp_c, r.rh_pct, r.ah_gm3, r.valid);
-        }
-#endif
+        led_update(pat);
         if (now_ms() - last_log > 60000) {
             last_log = now_ms();
             storage_log(NAMES[s_state], &s_in, &s_out);
         }
-        vTaskDelay(pdMS_TO_TICKS(WDT_FEED_PERIOD_MS));
+        vTaskDelay(pdMS_TO_TICKS(LOOP_PERIOD_MS));
     }
 }

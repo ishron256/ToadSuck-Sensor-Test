@@ -6,6 +6,7 @@ typedef struct {
     float temp_c;
     float rh_pct;
     float ah_gm3;
+    float vp_hpa;
     bool valid;
     bool taken;   /* a read was attempted (valid may still be false) */
 } reading_t;

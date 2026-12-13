@@ -113,7 +113,8 @@ reading_t sensor_read(void)
     r.temp_c = (float)temp;
     r.rh_pct = (float)x;
     r.ah_gm3 = humidity_abs_gm3(r.temp_c, r.rh_pct);
+    r.vp_hpa = humidity_vapor_hpa(r.temp_c, r.rh_pct);
     r.valid = true;
-    ESP_LOGI(TAG, "T=%.2f C  RH=%.1f %%  AH=%.2f g/m3", r.temp_c, r.rh_pct, r.ah_gm3);
+    ESP_LOGI(TAG, "T=%.2f C  RH=%.1f %%  AH=%.2f g/m3  VP=%.2f hPa", r.temp_c, r.rh_pct, r.ah_gm3, r.vp_hpa);
     return r;
 }

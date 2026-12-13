@@ -95,16 +95,17 @@ static const char PAGE[] =
 "return(d?d+'d ':'')+(h||d?h+'h ':'')+m+'m '+(s%60)+'s'}"
 "function R(r){if(r==null)return'<span class=bad>no reading yet</span>';"
 "if(r.fail)return'<span class=bad>READ FAILED (T=0, RH=0)</span>';"
-"return r.t.toFixed(1)+' C, '+r.rh.toFixed(0)+' %RH, '+r.ah.toFixed(2)+' g/m3'}"
+"return r.t.toFixed(1)+' C, '+r.rh.toFixed(0)+' %RH, '+r.ah.toFixed(2)+' g/m3, '+r.vp.toFixed(2)+' hPa vapor'}"
 "function Row(a,b){return'<tr><th>'+a+'</th><td>'+b+'</td></tr>'}"
 "function F(o){return o?'<span class=ok>ON</span>':'OFF'}"
 "function U(){fetch('/data').then(r=>r.json()).then(d=>{"
 "document.getElementById('age').innerHTML='Updated '+new Date().toLocaleTimeString();"
 "var s=Row('State','<span class=big>'+d.state+'</span>')+Row('Time left in state',T(d.remaining))"
-"+Row('Fan 1',F(d.fan1))+Row('Fan 2 + external',F(d.fan2))+Row('Uptime',T(d.uptime))"
+"+Row('Fan 1',F(d.fan1))+Row('Fan 2 + external',F(d.fan2))+Row('LEDs',d.led)"
+"+Row('Unfavorable count',d.unfav+' of '+d.unfav_max)+Row('Uptime',T(d.uptime))"
 "+Row('Last reset',d.reason+' (boot #'+d.resets+')');"
 "document.getElementById('st').innerHTML=s;"
-"var dl=(d.in&&d.out&&d.in.ah!=null&&d.out.ah!=null)?(d.in.ah-d.out.ah).toFixed(2)+' g/m3 (fans run at >= 0.5)':'-';"
+"var dl=(d.in&&d.out&&d.in.ah!=null&&d.out.ah!=null)?(d.in.ah-d.out.ah).toFixed(2)+' g/m3 (fans run at >= 2.5)':'-';"
 "document.getElementById('rd').innerHTML=Row('Inside',R(d.in))+Row('Outside',R(d.out))+Row('Inside - outside AH',dl)"
 "+Row('Live sensor',R(d.live)+(d.live_age>=0?' ('+d.live_age+' s ago)':''))"
 "+Row('Failed reads','<span class='+(d.fails?'bad':'ok')+'>'+d.fails+'</span>'+(d.last_fail?' (last at uptime '+T(d.last_fail)+')':''));"
@@ -135,7 +136,7 @@ static int jr(char *b, size_t n, const reading_t *r)
 {
     if (!r->taken) return snprintf(b, n, "null");
     if (!r->valid) return snprintf(b, n, "{\"fail\":1}");
-    return snprintf(b, n, "{\"t\":%.2f,\"rh\":%.1f,\"ah\":%.2f}", r->temp_c, r->rh_pct, r->ah_gm3);
+    return snprintf(b, n, "{\"t\":%.2f,\"rh\":%.1f,\"ah\":%.2f,\"vp\":%.2f}", r->temp_c, r->rh_pct, r->ah_gm3, r->vp_hpa);
 }
 
 static esp_err_t data_get(httpd_req_t *req)
@@ -151,10 +152,12 @@ static esp_err_t data_get(httpd_req_t *req)
     evn = s_ev_n; evh = s_ev_head;
     xSemaphoreGive(s_lock);
 
-    char b[1536];
+    char b[1792];
     int n = snprintf(b, sizeof b, "{\"state\":\"%s\",\"remaining\":%ld,\"fan1\":%d,\"fan2\":%d,\"uptime\":%lu,"
+                     "\"led\":\"%s\",\"unfav\":%lu,\"unfav_max\":%lu,"
                      "\"reason\":\"%s\",\"resets\":%lu,\"in\":",
                      state, (long)s.remaining_s, s.fan1, s.fan2, (unsigned long)uptime_s(),
+                     s.led ? s.led : "-", (unsigned long)s.unfav, (unsigned long)s.unfav_max,
                      s_reason, (unsigned long)s_resets);
     n += jr(b + n, sizeof b - n, &s.in);
     n += snprintf(b + n, sizeof b - n, ",\"out\":");

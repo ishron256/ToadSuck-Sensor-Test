@@ -22,22 +22,23 @@
 #define AP_SSID         "ToadSuck"
 #define AP_PASSWORD     "ToadSuck123"   /* >= 8 chars; owner-specified */
 
+
 /* Behaviour (all times are uptime since reset) */
-#ifndef STARTUP_FAN1_TEST_MS
-#define STARTUP_FAN1_TEST_MS    (4u * 1000u)              /* confirmed */
-#endif
-#ifndef OUTSIDE_SETTLE_MS
-#define OUTSIDE_SETTLE_MS       (12u * 60u * 1000u)
-#endif
-#define COLD_LOCKOUT_F          35.0f                     
-#define COLD_SLEEP_MS           (6u * 3600u * 1000u)
-#define COLD_STIR_MS            (20u * 60u * 1000u)       /* confirmed */
-#ifndef FAN_RUN_MS
+#define START_FAN1_MS           1000u                     /* start-up: Fan 1 only */
+#define START_FAN2_MS           1000u                     /* start-up: Fan 2 only */
+#define START_PAUSE_MS          5000u
+#define INSIDE_DRAW_MS          (3u * 60u * 1000u)        /* start-up: Fan 1 draws crawlspace air across the sensor */
+#define INSIDE_REFRESH_MS       10000u                    /* Fan 1 only, then a fresh inside reading */
+#define WAIT_MS                 (12u * 60u * 1000u)       /* fans off before every outside reading */
+#define UNFAV_MAX               10u                       /* unfavorable decisions before the inside reading is refreshed */
 #define FAN_RUN_MS              (106u * 60u * 1000u)
-#endif
-#define RETRY_MS                (5u * 60u * 1000u)        /* confirmed: outside wetter -> retry every 5 min, no timeout */
-#define AH_DELTA_ON_GM3         (-0.5f)  /* confirmed: fans run when outside is >= 0.5 g/m3 drier than inside (inside - outside >= 0.5) */
-#define LIVE_READ_MS            10000u    /* live sensor read for the web page */
-#define HISTORY_PERIOD_MS       (10u * 60u * 1000u)   /* chart sample period */
-#define WDT_FEED_PERIOD_MS      1000u
+#define COLD_LOCKOUT_F          35.0f
+#define COLD_SLEEP_MS           (6u * 3600u * 1000u)      /* cold or failed read: fans off */
+#define COLD_STIR_MS            (20u * 60u * 1000u)       /* then both fans, then re-check */
+#define AH_DELTA_ON_GM3         2.5f                      /* fans run when inside AH - outside AH >= this */
+#define LED_SLOW_MS             1000u                     /* half-cycle */
+#define LED_FAST_MS             200u
+#define LIVE_READ_MS            10000u                    /* live sensor read for the web page */
+#define HISTORY_PERIOD_MS       (10u * 60u * 1000u)       /* chart sample period */
+#define LOOP_PERIOD_MS          100u                      /* main loop tick (feeds the watchdog) */
 #define STATE_PROGRESS_MAX_MS   (COLD_SLEEP_MS + 10u * 60u * 1000u)

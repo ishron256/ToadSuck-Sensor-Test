@@ -11,6 +11,9 @@ typedef struct {
     uint32_t live_age_s;        /* seconds since `live` was read */
     uint32_t fail_count;        /* failed sensor reads since reset */
     uint32_t last_fail_s;       /* uptime of the last failed read, 0 = none */
+    const char *led;            /* description of the current LED pattern (static string) */
+    uint32_t unfav;             /* current unfavorable-decision count */
+    uint32_t unfav_max;
 } web_status_t;
 
 void web_start(void);                                   /* Wi-Fi AP + HTTP server */
